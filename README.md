@@ -30,7 +30,7 @@ Built for people who learn by watching but never want to write notes by hand.
 ### Option 1: Build and install with make
 
 ```bash
-git clone https://github.com/MrUser420/notealong.git
+git clone https://github.com/JigarDPrajapati/notealong.git
 cd notealong
 make setup          # installs the local transcription engine (one-time)
 make install        # builds and copies to /Applications
