@@ -1,0 +1,23 @@
+#!/bin/sh
+# Blocks commits that would leak secrets or local user data.
+set -u
+
+# DeepSeek/OpenAI-style keys, GitHub tokens, AWS keys, etc.
+PATTERNS='sk-[A-Za-z0-9]\{20,\}|ghp_[A-Za-z0-9]\{20,\}|AKIA[0-9A-Z]\{16\}|ai[a-z]*_api_key[^=]*=.\{8,\}'
+
+FOUND=$(git diff --cached --name-only -z | xargs -0 -I{} sh -c 'grep -nE "'"$PATTERNS"'" "{}" 2>/dev/null' 2>/dev/null | head -20)
+
+if [ -n "$FOUND" ]; then
+    echo "ERROR: possible secret detected in staged files:"
+    echo "$FOUND"
+    echo "Refusing to commit. Store keys in the macOS Keychain, not in source."
+    exit 1
+fi
+
+# Block staging the local recordings/sessions directory.
+if git diff --cached --name-only | grep -qE '(^|/)(Recordings|sessions\.json)$'; then
+    echo "ERROR: refusing to commit local user data (Recordings/sessions.json)."
+    exit 1
+fi
+
+exit 0

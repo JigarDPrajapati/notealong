@@ -1,0 +1,15 @@
+.build/
+build/
+.swiftpm/
+.DS_Store
+*.xcodeproj
+*.xcworkspace
+
+# User data — never commit recordings, transcripts, or settings
+Library/Application Support/NoteAlong/
+Recordings/
+
+# Local signing artifacts
+*.p12
+*.crt
+*.key
