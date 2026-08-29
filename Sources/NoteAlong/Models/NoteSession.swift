@@ -2,6 +2,8 @@ import Foundation
 
 struct NoteSession: Identifiable, Codable, Equatable {
     enum Status: String, Codable {
+        case pending
+        case summarizing
         case transcribed
         case summarized
         case failed

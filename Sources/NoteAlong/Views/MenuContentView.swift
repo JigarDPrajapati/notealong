@@ -223,18 +223,37 @@ struct MenuContentView: View {
 
     private func sessionRow(_ session: NoteSession) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: icon(for: session))
-                .font(.system(size: 18))
-                .foregroundStyle(color(for: session))
-                .frame(width: 26)
+            Group {
+                switch session.status {
+                case .pending, .summarizing:
+                    ProgressView()
+                        .controlSize(.small)
+                default:
+                    Image(systemName: icon(for: session))
+                        .font(.system(size: 18))
+                }
+            }
+            .foregroundStyle(color(for: session))
+            .frame(width: 26)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(session.displayTitle)
                     .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
-                Text("\(session.displayDate) · \(session.displayDuration)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                switch session.status {
+                case .pending:
+                    Text("Transcribing in background…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                case .summarizing:
+                    Text("Summarizing key points…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                default:
+                    Text("\(session.displayDate) · \(session.displayDuration)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 if let error = session.errorMessage {
                     Text(error)
                         .font(.caption2)
@@ -263,7 +282,7 @@ struct MenuContentView: View {
                     }
                     .buttonStyle(.plain)
                     .help("Resummarize this note")
-                case .failed:
+                case .pending, .summarizing, .failed:
                     EmptyView()
                 }
             }
@@ -292,10 +311,12 @@ struct MenuContentView: View {
         return String(format: "%02d:%02d", m, s)
     }
 
-    private func icon(for session: NoteSession) -> String {        switch session.status {
+    private func icon(for session: NoteSession) -> String {
+        switch session.status {
         case .summarized: return "checkmark.seal.fill"
         case .transcribed: return "doc.text.fill"
         case .failed: return "exclamationmark.triangle.fill"
+        case .pending, .summarizing: return "waveform"
         }
     }
 
@@ -304,6 +325,7 @@ struct MenuContentView: View {
         case .summarized: return .green
         case .transcribed: return .blue
         case .failed: return .red
+        case .pending, .summarizing: return .secondary
         }
     }
 

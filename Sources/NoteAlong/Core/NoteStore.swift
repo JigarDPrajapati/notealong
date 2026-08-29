@@ -115,6 +115,22 @@ final class NoteStore: ObservableObject {
         activeSessionID = nil
         currentAudioURL = nil
         phase = .idle
+
+        // Show a live row immediately so the user can see the background work.
+        let pending = NoteSession(
+            id: id,
+            date: Date(),
+            duration: duration,
+            title: "Recording",
+            status: .pending,
+            model: settings.whisperModel,
+            audioURL: url?.path,
+            transcriptURL: nil,
+            noteURL: nil,
+            errorMessage: nil
+        )
+        upsert(pending)
+
         statusMessage = "Transcribing in the background — you can start another recording"
 
         guard let url else { return }
@@ -159,18 +175,25 @@ final class NoteStore: ObservableObject {
 
             let title = makeTitle(from: result.segments)
 
-            var session = NoteSession(
-                id: sessionID,
-                date: Date(),
-                duration: duration,
-                title: title,
-                status: .transcribed,
-                model: settings.whisperModel,
-                audioURL: audioURL.path,
-                transcriptURL: audioURL.deletingPathExtension().appendingPathExtension("json").path,
-                noteURL: nil,
-                errorMessage: nil
-            )
+            var session = sessions.first(where: { $0.id == sessionID })
+                ?? NoteSession(
+                    id: sessionID,
+                    date: Date(),
+                    duration: duration,
+                    title: title,
+                    status: .transcribed,
+                    model: settings.whisperModel,
+                    audioURL: audioURL.path,
+                    transcriptURL: nil,
+                    noteURL: nil,
+                    errorMessage: nil
+                )
+
+            session.title = title
+            session.status = settings.llmConfigured && settings.autoSummarize ? .summarizing : .transcribed
+            session.audioURL = audioURL.path
+            session.transcriptURL = audioURL.deletingPathExtension().appendingPathExtension("json").path
+            session.errorMessage = nil
 
             // Note writing is best-effort: transcription already succeeded, so we never
             // want a folder permission hiccup to wipe the whole session.
@@ -204,9 +227,12 @@ final class NoteStore: ObservableObject {
     }
 
     func summarize(sessionID: UUID, segments: [TranscriptSegment]) async {
-        updateStatus("Summarizing key points…")
-
         guard var session = sessions.first(where: { $0.id == sessionID }) else { return }
+
+        session.status = .summarizing
+        session.errorMessage = nil
+        upsert(session)
+        updateStatus("Summarizing key points…")
 
         let summarizer = Summarizer(
             baseURL: settings.llmBaseURL,
@@ -230,6 +256,7 @@ final class NoteStore: ObservableObject {
             upsert(session)
             updateStatus("Notes saved with key points")
         } catch {
+            session.status = .transcribed
             session.errorMessage = error.localizedDescription
             upsert(session)
             updateStatus("Notes saved (summary failed: \(error.localizedDescription))")
@@ -239,18 +266,23 @@ final class NoteStore: ObservableObject {
     // MARK: - Session bookkeeping
 
     private func finishSession(id: UUID, duration: TimeInterval, segments: [TranscriptSegment], error: String, model: String) {
-        var session = NoteSession(
-            id: id,
-            date: Date(),
-            duration: duration,
-            title: segments.isEmpty ? "Recording" : makeTitle(from: segments),
-            status: segments.isEmpty ? .failed : .transcribed,
-            model: model,
-            audioURL: nil,
-            transcriptURL: nil,
-            noteURL: nil,
-            errorMessage: error
-        )
+        var session = sessions.first(where: { $0.id == id })
+            ?? NoteSession(
+                id: id,
+                date: Date(),
+                duration: duration,
+                title: segments.isEmpty ? "Recording" : makeTitle(from: segments),
+                status: segments.isEmpty ? .failed : .transcribed,
+                model: model,
+                audioURL: nil,
+                transcriptURL: nil,
+                noteURL: nil,
+                errorMessage: error
+            )
+
+        session.title = segments.isEmpty ? "Recording" : makeTitle(from: segments)
+        session.status = segments.isEmpty ? .failed : .transcribed
+        session.errorMessage = error
 
         if let vault = settings.vaultURL, !segments.isEmpty {
             let writer = NoteWriter()
