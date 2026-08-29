@@ -11,6 +11,7 @@ final class SettingsStore: ObservableObject {
         static let whisperModel = "na.whisperModel"
         static let launchAtLogin = "na.launchAtLogin"
         static let engineInstalled = "na.engineInstalled"
+        static let autoSummarize = "na.autoSummarize"
     }
 
     private let apiKeyAccount = "llmAPIKey"
@@ -56,6 +57,13 @@ final class SettingsStore: ObservableObject {
         didSet { UserDefaults.standard.set(engineInstalled, forKey: Keys.engineInstalled) }
     }
 
+    /// When true, a configured LLM summarizes each recording right after it is
+    /// transcribed. When false, transcription only writes the transcript and the
+    /// user triggers summarization manually from the session list.
+    @Published var autoSummarize: Bool {
+        didSet { UserDefaults.standard.set(autoSummarize, forKey: Keys.autoSummarize) }
+    }
+
     @Published var launchAtLoginStatus: String = ""
 
     var vaultURL: URL? {
@@ -95,6 +103,9 @@ final class SettingsStore: ObservableObject {
         whisperModel = defaults.string(forKey: Keys.whisperModel) ?? "base"
         launchAtLogin = defaults.bool(forKey: Keys.launchAtLogin)
         engineInstalled = defaults.bool(forKey: Keys.engineInstalled)
+        autoSummarize = defaults.object(forKey: Keys.autoSummarize) == nil
+            ? true
+            : defaults.bool(forKey: Keys.autoSummarize)
         refreshLaunchStatus()
     }
 

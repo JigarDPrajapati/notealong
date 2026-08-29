@@ -40,6 +40,8 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
+                Toggle("Automatically summarize after transcription", isOn: $settings.autoSummarize)
+
                 if settings.llmConfigured {
                     Label("Summarization enabled", systemImage: "checkmark.circle.fill")
                         .font(.caption)

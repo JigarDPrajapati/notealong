@@ -56,6 +56,8 @@ struct MenuContentView: View {
             idleCard
         case .recording:
             recordingCardActive
+        case .paused:
+            pausedCard
         case .transcribing, .summarizing:
             processingCard
         }
@@ -143,6 +145,59 @@ struct MenuContentView: View {
         )
     }
 
+    private var pausedCard: some View {
+        VStack(spacing: 12) {
+            Text("Paused")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(.orange)
+
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(.orange)
+                    .frame(width: 10, height: 10)
+                Text(Self.formatTime(store.elapsed))
+                    .font(.system(size: 40, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+            }
+
+            Text("Recording paused — resume to keep capturing audio")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+            HStack(spacing: 10) {
+                Button {
+                    store.resumeRecording()
+                } label: {
+                    Label("Resume", systemImage: "play.fill")
+                        .font(.headline)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+
+                Button {
+                    store.stopRecording()
+                } label: {
+                    Label("Stop & Save", systemImage: "stop.fill")
+                        .font(.headline)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .controlSize(.large)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(18)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color(nsColor: .controlBackgroundColor))
+        )
+    }
+
     private var processingCard: some View {
         VStack(spacing: 12) {
             ProgressView()
@@ -190,14 +245,27 @@ struct MenuContentView: View {
 
             Spacer()
 
-            if session.status == .transcribed && settings.llmConfigured {
-                Button {
-                    summarize(session)
-                } label: {
-                    Text("Summarize")
+            if settings.llmConfigured {
+                switch session.status {
+                case .transcribed:
+                    Button {
+                        summarize(session)
+                    } label: {
+                        Text("Summarize")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                case .summarized:
+                    Button {
+                        summarize(session)
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.plain)
+                    .help("Resummarize this note")
+                case .failed:
+                    EmptyView()
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
 
             if session.noteURL != nil {

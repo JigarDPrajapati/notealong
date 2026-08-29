@@ -25,7 +25,14 @@ struct Summarizer {
     }
 
     struct SummaryResult {
+        let title: String?
         let keyPoints: String
+        let comprehensiveSummary: String
+        let glossary: String
+        let codeSnippets: String
+        let exercises: String
+        let readings: String
+        let coveredLater: String
         let rawMarkdown: String
     }
 
@@ -40,21 +47,46 @@ struct Summarizer {
     func summarize(segments: [TranscriptSegment]) async throws -> SummaryResult {
         guard isConfigured else { throw SummarizeError.notConfigured }
 
-        let timestamped = segments.map { "[\(Self.timestamp($0.start))] \($0.text)" }.joined(separator: "\n")
+        let timestamped = segments
+            .map { "[\(Self.timestamp($0.start))] \($0.text)" }
+            .joined(separator: "\n")
+
         let systemPrompt = """
-        You are an expert study assistant. Given a timestamped transcript of an educational video, produce concise markdown notes with:
+        You are an expert study assistant. Given a timestamped transcript of an educational video, produce structured markdown notes.
+
+        Format your ENTIRE reply exactly like this:
+
+        Title: <concise topic title, 4-8 words>
 
         ## Key Points
-        A bulleted list of the most important takeaways, each tagged with its [mm:ss] timestamp.
+        - <takeaway, [mm:ss]>
+        - <takeaway, [mm:ss]>
+
+        ## Comprehensive Summary
+        <2-4 paragraphs of prose that thoroughly summarize the lesson and connect the ideas>
 
         ## Glossary
-        A markdown list of key terms/concepts introduced, each with a one-line definition. Format: `- **term**: definition`.
+        - **term**: one-line definition
 
         ## Code Snippets
-        Any code shown in the transcript, in fenced code blocks. Omit this section if there is none.
+        <fenced code blocks for any code shown in the video; omit this section if there is none>
 
-        Keep it tight, high-signal, and skimmable. Preserve technical details exactly.
+        ## Exercises / Quizzes
+        - <any task, question, or quiz the instructor poses, [mm:ss]>
+
+        ## Readings
+        - <any book, paper, or reading referenced, including author(s) if known>
+
+        ## Covered Later
+        - <anything the instructor says will be covered in a later lesson or video, [mm:ss]>
+
+        Rules:
+        - Always include Title, Key Points, and Comprehensive Summary. Omit any other section that has no content.
+        - Tag takeaways and events with their [mm:ss] timestamps.
+        - Proofread the transcript as you go: fix common speech-to-text errors such as "Random Force" -> "Random Forest", "Hilfish" -> "Hilpisch", "West McKinney" -> "Wes McKinney", "NAND" -> "NaN", "Apple Sock" -> "Apple stock". When a word is genuinely uncertain, write it as [?] instead of guessing.
+        - Preserve technical details exactly.
         """
+
         let userPrompt = "Transcript:\n\n\(timestamped)"
 
         let request = try makeRequest(systemPrompt: systemPrompt, userPrompt: userPrompt)
@@ -74,7 +106,7 @@ struct Summarizer {
             throw SummarizeError.badResponse
         }
 
-        return SummaryResult(keyPoints: extractKeyPoints(from: content), rawMarkdown: content)
+        return makeResult(from: content)
     }
 
     // MARK: - Request building
@@ -118,20 +150,93 @@ struct Summarizer {
         return String(format: "%02d:%02d", m, s)
     }
 
-    private func extractKeyPoints(from markdown: String) -> String {
-        let lines = markdown.components(separatedBy: .newlines)
-        var points: [String] = []
-        var capturing = false
+    private func makeResult(from markdown: String) -> SummaryResult {
+        var title: String?
+        var sections: [String: String] = [:]
+
+        var lines = markdown.components(separatedBy: .newlines)
+        if let first = lines.first?.trimmingCharacters(in: .whitespaces),
+           first.lowercased().hasPrefix("title:"),
+           first.count > "Title:".count {
+            title = first
+                .replacingOccurrences(of: "Title:", with: "", options: .caseInsensitive)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if title?.isEmpty == false {
+                lines.removeFirst()
+            }
+        }
+
+        var currentHeader: String?
+        var buffer: [String] = []
+
+        func flush() {
+            if let header = currentHeader {
+                let body = buffer.joined(separator: "\n")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !body.isEmpty {
+                    sections[header] = body
+                }
+            }
+            buffer = []
+        }
+
         for line in lines {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("## ") {
-                capturing = trimmed.localizedCaseInsensitiveContains("key point")
-                continue
-            }
-            if capturing && trimmed.hasPrefix("- ") {
-                points.append(trimmed)
+                flush()
+                currentHeader = trimmed
+                    .replacingOccurrences(of: "## ", with: "")
+                    .trimmingCharacters(in: .whitespaces)
+            } else {
+                buffer.append(line)
             }
         }
-        return points.joined(separator: "\n")
+        flush()
+
+        func body(matching keywords: [String]) -> String {
+            for (header, body) in sections {
+                let lower = header.lowercased()
+                if keywords.contains(where: { lower.localizedCaseInsensitiveContains($0) }) {
+                    return body
+                }
+            }
+            return ""
+        }
+
+        let keyPoints = body(matching: ["key point"])
+        let comprehensiveSummary = body(matching: ["comprehensive summary", "summary"])
+        let glossary = body(matching: ["glossary"])
+        let codeSnippets = body(matching: ["code snippet", "code"])
+        let exercises = body(matching: ["exercise", "quiz"])
+        let readings = body(matching: ["reading"])
+        let coveredLater = body(matching: ["covered later", "later"])
+
+        // If the model didn't follow the structure at all, fall back to treating
+        // the whole response as raw markdown so the note still captures it.
+        if keyPoints.isEmpty && comprehensiveSummary.isEmpty && title == nil {
+            return SummaryResult(
+                title: nil,
+                keyPoints: markdown,
+                comprehensiveSummary: "",
+                glossary: "",
+                codeSnippets: "",
+                exercises: "",
+                readings: "",
+                coveredLater: "",
+                rawMarkdown: markdown
+            )
+        }
+
+        return SummaryResult(
+            title: title,
+            keyPoints: keyPoints,
+            comprehensiveSummary: comprehensiveSummary,
+            glossary: glossary,
+            codeSnippets: codeSnippets,
+            exercises: exercises,
+            readings: readings,
+            coveredLater: coveredLater,
+            rawMarkdown: markdown
+        )
     }
 }

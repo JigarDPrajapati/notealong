@@ -128,7 +128,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .idle:
             store.startRecording()
         case .recording:
-            store.stopRecording()
+            store.pauseRecording()
+        case .paused:
+            store.resumeRecording()
         default:
             break
         }

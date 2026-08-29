@@ -21,6 +21,7 @@ final class AudioCaptureManager: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     private var stream: SCStream?
+    private var outputURL: URL?
     private let writer = WAVFileWriter()
     private let writeQueue = DispatchQueue(label: "NoteAlong.audio.write")
 
@@ -31,6 +32,38 @@ final class AudioCaptureManager: NSObject, SCStreamOutput, SCStreamDelegate {
 
     func start(outputURL: URL) async throws {
         stop()
+        self.outputURL = outputURL
+        try? FileManager.default.removeItem(at: outputURL)
+        writer.prepare(outputURL: outputURL)
+        try await beginStream()
+    }
+
+    /// Stops capturing audio but keeps the WAV file open so `resume()` can continue
+    /// appending to the same recording.
+    func pause() {
+        guard let stream else { return }
+        self.stream = nil
+        Task { try? await stream.stopCapture() }
+    }
+
+    func resume() async throws {
+        guard outputURL != nil else { return }
+        try await beginStream()
+    }
+
+    func stop() {
+        if let stream {
+            self.stream = nil
+            Task { try? await stream.stopCapture() }
+        }
+        writeQueue.sync {
+            writer.close()
+        }
+        outputURL = nil
+    }
+
+    private func beginStream() async throws {
+        guard outputURL != nil else { return }
 
         guard AudioCaptureManager.hasPermission() else {
             throw CaptureError.permissionDenied
@@ -52,22 +85,10 @@ final class AudioCaptureManager: NSObject, SCStreamOutput, SCStreamDelegate {
         config.channelCount = 1
         config.showsCursor = false
 
-        writer.prepare(outputURL: outputURL)
-        try? FileManager.default.removeItem(at: outputURL)
-
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: writeQueue)
         self.stream = stream
         try await stream.startCapture()
-    }
-
-    func stop() {
-        guard let stream else { return }
-        self.stream = nil
-        Task { try? await stream.stopCapture() }
-        writeQueue.sync {
-            writer.close()
-        }
     }
 
     // MARK: - SCStreamOutput

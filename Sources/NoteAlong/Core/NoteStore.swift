@@ -9,6 +9,7 @@ final class NoteStore: ObservableObject {
     enum Phase: Equatable {
         case idle
         case recording
+        case paused
         case transcribing
         case summarizing
     }
@@ -32,7 +33,7 @@ final class NoteStore: ObservableObject {
     }
 
     var isBusy: Bool {
-        phase == .recording || phase == .transcribing || phase == .summarizing
+        phase == .recording || phase == .paused || phase == .transcribing || phase == .summarizing
     }
 
     var activeSession: NoteSession? {
@@ -61,6 +62,7 @@ final class NoteStore: ObservableObject {
                 currentAudioURL = url
                 phase = .recording
                 statusMessage = "Listening — press Stop to save notes"
+                elapsed = 0
                 startTimer()
             } catch {
                 lastError = error.localizedDescription
@@ -69,8 +71,31 @@ final class NoteStore: ObservableObject {
         }
     }
 
-    func stopRecording() {
+    func pauseRecording() {
         guard phase == .recording else { return }
+        stopTimer()
+        capture.pause()
+        phase = .paused
+        statusMessage = "Paused — Resume or Stop to save"
+    }
+
+    func resumeRecording() {
+        guard phase == .paused else { return }
+        Task {
+            do {
+                try await capture.resume()
+                phase = .recording
+                statusMessage = "Listening — press Stop to save notes"
+                startTimer()
+            } catch {
+                lastError = error.localizedDescription
+                statusMessage = "Couldn't resume recording"
+            }
+        }
+    }
+
+    func stopRecording() {
+        guard phase == .recording || phase == .paused else { return }
         stopTimer()
         capture.stop()
         let id = activeSessionID ?? UUID()
@@ -154,11 +179,15 @@ final class NoteStore: ObservableObject {
             }
             upsert(session)
 
-            if settings.llmConfigured {
+            if settings.llmConfigured && settings.autoSummarize {
                 await summarize(sessionID: sessionID, segments: result.segments)
             } else {
                 phase = .idle
-                statusMessage = "Notes saved (transcript only — configure an LLM to summarize)"
+                if settings.llmConfigured {
+                    statusMessage = "Notes saved (transcript only — tap Summarize to add key points)"
+                } else {
+                    statusMessage = "Notes saved (transcript only — configure an LLM to summarize)"
+                }
             }
         } catch {
             finishSession(
@@ -188,6 +217,9 @@ final class NoteStore: ObservableObject {
 
         do {
             let summary = try await summarizer.summarize(segments: segments)
+            if let title = summary.title, !title.isEmpty {
+                session.title = title
+            }
             session.status = .summarized
             session.errorMessage = nil
 
@@ -262,7 +294,6 @@ final class NoteStore: ObservableObject {
     // MARK: - Timer
 
     private func startTimer() {
-        elapsed = 0
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.elapsed += 1
