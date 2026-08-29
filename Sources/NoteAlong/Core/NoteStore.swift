@@ -23,7 +23,6 @@ final class NoteStore: ObservableObject {
     private let settings: SettingsStore
     private let capture = AudioCaptureManager()
     private var currentAudioURL: URL?
-    private var currentSegments: [TranscriptSegment] = []
     private var timer: Timer?
     private var activeSessionID: UUID?
 
@@ -39,6 +38,17 @@ final class NoteStore: ObservableObject {
     var activeSession: NoteSession? {
         guard let id = activeSessionID else { return nil }
         return sessions.first { $0.id == id }
+    }
+
+    private var isRecording: Bool {
+        phase == .recording || phase == .paused
+    }
+
+    /// Updates the header status only when the user isn't actively recording, so a
+    /// background transcription can't clobber the recording state.
+    private func updateStatus(_ message: String) {
+        guard !isRecording else { return }
+        statusMessage = message
     }
 
     // MARK: - Recording
@@ -102,15 +112,12 @@ final class NoteStore: ObservableObject {
         let url = currentAudioURL
         let duration = elapsed
 
-        phase = .transcribing
-        statusMessage = "Transcribing… (first run downloads the model)"
         activeSessionID = nil
         currentAudioURL = nil
+        phase = .idle
+        statusMessage = "Transcribing in the background — you can start another recording"
 
-        guard let url else {
-            phase = .idle
-            return
-        }
+        guard let url else { return }
 
         Task {
             await process(audioURL: url, sessionID: id, duration: duration)
@@ -138,7 +145,6 @@ final class NoteStore: ObservableObject {
                 audioURL: audioURL,
                 model: settings.whisperModel
             )
-            currentSegments = result.segments
 
             guard !result.segments.isEmpty else {
                 finishSession(
@@ -181,13 +187,10 @@ final class NoteStore: ObservableObject {
 
             if settings.llmConfigured && settings.autoSummarize {
                 await summarize(sessionID: sessionID, segments: result.segments)
+            } else if settings.llmConfigured {
+                updateStatus("Notes saved (transcript only — tap Summarize to add key points)")
             } else {
-                phase = .idle
-                if settings.llmConfigured {
-                    statusMessage = "Notes saved (transcript only — tap Summarize to add key points)"
-                } else {
-                    statusMessage = "Notes saved (transcript only — configure an LLM to summarize)"
-                }
+                updateStatus("Notes saved (transcript only — configure an LLM to summarize)")
             }
         } catch {
             finishSession(
@@ -201,13 +204,9 @@ final class NoteStore: ObservableObject {
     }
 
     func summarize(sessionID: UUID, segments: [TranscriptSegment]) async {
-        phase = .summarizing
-        statusMessage = "Summarizing key points…"
+        updateStatus("Summarizing key points…")
 
-        guard var session = sessions.first(where: { $0.id == sessionID }) else {
-            phase = .idle
-            return
-        }
+        guard var session = sessions.first(where: { $0.id == sessionID }) else { return }
 
         let summarizer = Summarizer(
             baseURL: settings.llmBaseURL,
@@ -229,13 +228,11 @@ final class NoteStore: ObservableObject {
                 session.noteURL = url.path
             }
             upsert(session)
-            phase = .idle
-            statusMessage = "Notes saved with key points"
+            updateStatus("Notes saved with key points")
         } catch {
             session.errorMessage = error.localizedDescription
             upsert(session)
-            phase = .idle
-            statusMessage = "Notes saved (summary failed: \(error.localizedDescription))"
+            updateStatus("Notes saved (summary failed: \(error.localizedDescription))")
         }
     }
 
@@ -264,8 +261,6 @@ final class NoteStore: ObservableObject {
 
         lastError = error
         upsert(session)
-        phase = .idle
-        statusMessage = error
     }
 
     private func upsert(_ session: NoteSession) {
